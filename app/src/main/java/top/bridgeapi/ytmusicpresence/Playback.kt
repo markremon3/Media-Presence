@@ -9,8 +9,9 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 
-/** Immutable snapshot of one YouTube Music MediaSession callback. */
+/** Immutable snapshot of one monitored media player's Android MediaSession callback. */
 data class Playback(
+    val player: MediaPlayerSource,
     val sessionToken: android.media.session.MediaSession.Token,
     val trackKey: String,
     val title: String,
@@ -29,7 +30,15 @@ data class Playback(
     val positionUpdatedAtElapsedMs: Long
 ) {
     enum class State { PLAYING, PAUSED, BUFFERING, STOPPED, NONE }
-    enum class ArtworkSource { HTTPS_METADATA, YOUTUBE_THUMBNAIL, QUEUE_ARTWORK, LOCAL_ONLY, NONE }
+    enum class ArtworkSource {
+        HTTPS_METADATA,
+        YOUTUBE_THUMBNAIL,
+        QUEUE_ARTWORK,
+        REMOTE_LOOKUP,
+        UPLOADED_ARTWORK,
+        LOCAL_ONLY,
+        NONE
+    }
 
     fun currentPositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long? {
         val base = positionMs?.takeIf { it >= 0L } ?: return null
@@ -67,15 +76,15 @@ data class Playback(
     }
 
     fun activitySignature(): String = listOf(
-        sessionToken.hashCode(), trackKey, title, artist, album, discordArtworkUrl,
+        player.prefValue, sessionToken.hashCode(), trackKey, title, artist, album, discordArtworkUrl,
         state.name, positionMs ?: -1L, positionUpdatedAtElapsedMs, durationMs ?: -1L, speed
     ).joinToString("|")
 
     companion object {
         private data class QueueArtworkCandidate(val url: String, val matchMethod: String)
 
-        fun from(controller: MediaController): Playback? {
-            if (controller.packageName != YOUTUBE_MUSIC_PACKAGE) return null
+        fun from(controller: MediaController, player: MediaPlayerSource): Playback? {
+            if (controller.packageName != player.packageName) return null
             val playback = controller.playbackState
             val metadata = controller.metadata
             val description = metadata?.description
@@ -178,6 +187,7 @@ data class Playback(
             val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L }
             val rawPosition = playback?.position?.takeIf { it >= 0L }
             return Playback(
+                player = player,
                 sessionToken = controller.sessionToken,
                 trackKey = trackKey,
                 title = title,
@@ -228,7 +238,8 @@ data class Playback(
         }
 
         private fun isRecognizedPublicImageHost(host: String): Boolean =
-            host == "i.ytimg.com" ||
+            host == "i.ytimg.com" || host == "ytimg.com" || host.endsWith(".ytimg.com") ||
+                host == "img.youtube.com" ||
                 host == "googleusercontent.com" || host.endsWith(".googleusercontent.com") ||
                 host == "ggpht.com" || host.endsWith(".ggpht.com")
 
@@ -473,7 +484,6 @@ data class Playback(
             return id?.takeIf(YOUTUBE_VIDEO_ID::matches)
         }
 
-        private const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
         private val YOUTUBE_VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
         private val VIDEO_PATHS = setOf("shorts", "embed", "live")
         private val SENSITIVE_KEY_HINTS = Regex("(?i)(token|cookie|authorization|password|account|email|user.?id|session.?id)")

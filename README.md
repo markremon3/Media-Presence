@@ -1,49 +1,51 @@
-# YT Music Presence
+# Media Presence
 
-YT Music Presence is a native Android application that detects playback in the official YouTube Music app and publishes it as Discord Rich Presence using Discord's official Social SDK. Playback detection runs locally through Android MediaSession APIs; the app does not depend on PlayPresence or a separate playback service.
+Media Presence is a native Android application that detects active playback from supported media apps (**YouTube Music**, **YouTube**, and **Lark Player**) and publishes it as Discord Rich Presence using Discord's official Social SDK. Playback detection runs locally through Android MediaSession APIs; the app does not depend on PlayPresence or a separate playback service.
 
-[Download YT Music Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)
+[Download Media Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)
 
-**Repository:** [`markremon3/YT-Music-Presence`](https://github.com/markremon3/YT-Music-Presence)
-
-**APK downloads:** [Download YT Music Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)
-
-**Bug reports and requests:** [GitHub Issues](https://github.com/markremon3/YT-Music-Presence/issues) 
+**Repository:** [`markremon3/YT-Music-Presence`](https://github.com/markremon3/YT-Music-Presence)  
+**APK downloads:** [Download Media Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)  
+**Bug reports and requests:** [GitHub Issues](https://github.com/markremon3/YT-Music-Presence/issues)
 
 The original application source is licensed under the [MIT License](LICENSE). Third-party software remains under its own terms. In particular, Discord's proprietary Social SDK is not included in this repository and is not relicensed by the MIT notice.
 
 ## Features
 
-- Monitors Android active media sessions while sharing is enabled.
-- Accepts playback sessions only from YouTube Music's package, `com.google.android.apps.youtube.music`.
-- Displays track title, artist, album, playback state, and locally cached artwork in the app.
-- Publishes a Discord Listening activity with the track title, `By Artist`, album text, and playback timestamps while playback is active.
-- Uses a supplied HTTPS image URL when available, with a carefully matched YouTube Music queue-artwork fallback.
-- Clears Discord presence when playback stops, no usable session remains, or Notification Listener Access is revoked.
-- Provides a foreground service and Stop Sharing controls in the app and service notification.
+- **Smart Detection (Auto):** Monitors active Android media sessions across **YouTube Music** (`com.google.android.apps.youtube.music`), **YouTube** (`com.google.android.youtube`), and **Lark Player** (`com.dywx.larkplayer`), automatically following whichever player is actively playing.
+- **Manual player override:** Tap the top-right **`⋮`** menu anytime to switch between **Smart Detection (Auto)** or pin detection to **YouTube Music only**, **YouTube only**, or **Lark Player only**.
+- Displays track/video title, artist/channel, album, playback state, active player mode, and locally cached artwork in the app.
+- Publishes a Discord **Listening to `<Player>`** activity with the title, `By Artist`, album text, playback timestamps, and a play badge overlay (`markremon3 on github`).
+- Resolves HTTPS cover art for Discord automatically:
+  - **YouTube Music:** uses supplied HTTPS metadata or matched MediaSession queue artwork.
+  - **YouTube:** looks up official YouTube thumbnails via YouTube search (matched by channel, title, and duration).
+  - **Lark Player:** looks up high-resolution album covers via the iTunes Search API.
+  - **Fallback:** when no public cover match is found for local artwork, uploads a scaled JPEG copy of the local cover bitmap so Discord can still display it.
+- Includes a 2-second pause/buffering grace window for YouTube so timeline scrubbing doesn't flash/drop the Discord card, while clearing presence cleanly when playback stops or Notification Listener Access is revoked.
+- Provides a foreground service and **Stop Sharing** controls in the app and persistent service notification.
 
 ## Requirements
 
 For the distributed app, you need:
 
-- Android 8.0 (API 26) or newer. This is the configured minimum; the app has not been verified on every device or Android release.
-- The official YouTube Music Android app.
+- Android 8.0 (API 26) or newer.
+- One or more supported players installed: **YouTube Music**, **YouTube**, or **Lark Player**.
 - The official Discord Android app, signed in to the account whose activity should appear.
-- Notification Listener Access enabled for YT Music Presence.
+- Notification Listener Access enabled for Media Presence.
 
-The project currently targets API 34. This configuration value is not a claim of compatibility testing on every Android version.
+The project currently targets API 34.
 
 ## Install the APK (for users)
 
-The first tested and signed APK will be attached to the [GitHub Releases page](https://github.com/markremon3/YT-Music-Presence/releases) when the maintainer publishes it. **There is no release APK yet.** Installing a released APK does not require Android Studio, a computer, developer tools, or the Discord Social SDK.
+Download the latest APK from [GitHub Releases](https://github.com/markremon3/YT-Music-Presence/releases/latest). Installing a released APK does not require Android Studio, a computer, developer tools, or the Discord Social SDK.
 
-1. Download `YT-Music-Presence.apk` from the release page to your Android phone.
-2. Open the downloaded APK. If Android asks, allow your browser or file manager to install apps from this source, then return to the installer and confirm installation. Android may label this permission **Install unknown apps**.
-3. Open YT Music Presence and tap **Start Sharing**.
-4. On first use, the app explains why **Notification Listener Access** is needed and opens Android's settings. Enable access for YT Music Presence, then return to the app. The app checks the setting and continues the start flow.
-5. On Android 13 and newer, the app may ask for **Notifications** permission. Allow it to show the persistent sharing notification and its **Stop sharing** action. You can continue without this optional permission; Android's foreground-service notification behavior may still be shown in system surfaces.
-6. Start playback in YouTube Music. Keep the official Discord app installed and signed in to the account where you want the activity to appear.
-7. Tap **Stop Sharing** in YT Music Presence or use **Stop sharing** in its notification when you are done.
+1. Download `Media-Presence.apk` from the release page to your Android phone.
+2. Open the downloaded APK. If Android asks, allow your browser or file manager to install apps from this source (**Install unknown apps**), then confirm installation.
+3. Open **Media Presence** and tap **Start Sharing**.
+4. On first use, the app explains why **Notification Listener Access** is needed and opens Android's settings. Enable access for **Media Presence**, then return to the app.
+5. On Android 13 and newer, the app may ask for **Notifications** permission to display the persistent sharing notification and its **Stop sharing** action.
+6. Start playback in **YouTube Music**, **YouTube**, or **Lark Player** while signed in to the official Discord app. Use the top-right **`⋮`** menu if you want to pin detection to a specific player.
+7. Tap **Stop Sharing** in Media Presence or use **Stop sharing** in its notification when you are done.
 
 ### Permissions and access
 
@@ -58,30 +60,29 @@ The app does not request Accessibility access, root access, Discord credentials,
 
 ## Discord Rich Presence
 
-The app uses the public Discord Application ID configured in the native bridge. It communicates with the signed-in Discord Android client through the supplied Social SDK's Android presence transport. End users do not enter Discord credentials or tokens, perform OAuth login in this app, or create a Discord Developer application.
+The app switches between public Discord Application IDs matching the active player (**YouTube Music**, **YouTube**, or **Lark Player**) and communicates with the signed-in Discord Android client through the supplied Social SDK's Android presence transport. End users do not enter Discord credentials or tokens, perform OAuth login in this app, or create a Discord Developer application.
 
-The activity is formatted as **Listening to YouTube Music**, with the track title, artist prefixed by **By**, album text where available, an album image URL when Discord can access one, and timestamps while playback is active. The app does not publish a bot presence.
+The activity is formatted as **Listening to `<Player>`**, with the track/video title, artist/channel prefixed by **By**, album text where available, an HTTPS cover image URL, a play badge overlay, and timestamps while playback is active. The app does not publish a bot presence.
 
 ### Playback behavior
 
 - **Playing:** publishes the activity and timestamps derived from MediaSession position and duration.
-- **Seeking or track change:** publishes updated position or track information.
-- **Paused or buffering:** the current implementation clears the Discord activity to avoid showing a timer that continues moving incorrectly. Track details remain available in the app; presence is published again when playback resumes.
+- **Seeking or track change:** publishes updated position or track information. On YouTube, a 2-second pause/buffering grace window keeps the card intact during timeline scrubbing.
+- **Paused or buffering:** clears the Discord activity (after the 2-second grace window on YouTube) to avoid showing a timer that continues moving incorrectly. Track details remain available in the app; presence is published again when playback resumes.
 - **Stopped, no usable session, or revoked Notification Access:** clears Discord activity.
-
-These behaviors describe the current source implementation. They have not been revalidated on every Android device or Discord client version.
 
 ## Album artwork
 
-Android MediaSession can provide artwork as a local bitmap or URI. Discord cannot fetch an Android bitmap or `content://` URI, and this app does not upload artwork to an image-hosting service.
+Android MediaSession often provides artwork only as a local bitmap or `content://` URI, which Discord cannot fetch directly.
 
-The app caches local artwork for its own UI. For Discord, it uses an accepted HTTPS image URL from YouTube Music metadata when one is available. If not, it may use a queue item's HTTPS `iconUri` only after matching that queue item to the current track. Matching prefers the active queue item ID and can use available track metadata; the app does not blindly use the first queue item. Candidate URLs are validated before publishing. If no usable URL is found, Discord receives no track image URL and may show the application's configured icon.
+The app caches local artwork for its own UI. For Discord, it resolves an HTTPS artwork URL in order:
+1. Accepted HTTPS artwork URL from MediaSession metadata or a matched YouTube Music queue item.
+2. Public lookup — YouTube search thumbnail (`i.ytimg.com`) for YouTube, or iTunes Search API (`600x600`) for Lark Player / local music tracks.
+3. Scaled JPEG fallback upload to Catbox when no confident public lookup match is found and a local cover bitmap is available.
 
 ## Privacy
 
-Playback is detected on-device. The app does not contact PlayPresence and does not send local album bitmap files to an image host. To display the activity, it sends track title, artist, album text, playback timestamps, and any selected HTTPS artwork URL to Discord through its Social SDK. Artwork URLs may identify images hosted by YouTube or other URL providers surfaced by YouTube Music.
-
-The app requests Notification Listener Access because Android requires it to inspect other apps' active media sessions. It filters sessions to YouTube Music and does not inspect notification text. Current track details are also stored in app-private preferences for display in the app.
+Playback is detected on-device. The app requests Notification Listener Access only because Android requires it to inspect active media sessions via `MediaSessionManager`; it filters sessions to the supported players and does not read notification text. When a player does not expose an HTTPS artwork URL directly, the app may query YouTube/iTunes with the track or video metadata, or upload a scaled copy of the local cover bitmap as a fallback so Discord can display artwork. Current track details and your detection mode preference are stored in app-private preferences.
 
 ## Build from source (for developers)
 
@@ -118,15 +119,15 @@ Use Android Studio's SDK Manager to install Android SDK Platform 37, NDK 28.2.13
 Open the repository root in Android Studio, allow Gradle sync to complete, then choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The configured debug APK filename and output path are:
 
 ```text
-app/build/outputs/apk/debug/YT-Music-Presence.apk
+app/build/outputs/apk/debug/Media-Presence.apk
 ```
 
 The Gradle Wrapper files are included. Do not commit the locally downloaded SDK, `local.properties`, generated build output, or signing material.
 
 ## Troubleshooting
 
-- **No track appears:** confirm YouTube Music is playing, sharing is enabled, and Notification Listener Access is enabled for this app.
-- **Android settings opened but sharing did not start:** return to YT Music Presence after granting access. If access was denied, press Start Sharing again and grant it.
+- **No track appears:** confirm a supported player is playing, sharing is enabled, the top-right **`⋮`** menu is set to **Smart Detection (Auto)** (or the right player), and Notification Listener Access is enabled for this app.
+- **Android settings opened but sharing did not start:** return to Media Presence after granting access. If access was denied, press Start Sharing again and grant it.
 - **Discord activity is missing:** make sure the official Discord Android app is installed and signed in, sharing is active, and the app has not been stopped by Android's foreground-service controls.
 - **Artwork is missing in Discord:** the current track may expose only local artwork. Discord needs a usable HTTPS URL; local bitmap artwork remains available only inside this app.
 - **Gradle reports that the Discord SDK AAR or Prefab package is missing:** check the SDK version and exact local directory structure above. Do not add the SDK binaries to Git.

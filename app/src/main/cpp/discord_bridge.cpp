@@ -12,8 +12,11 @@
 
 namespace {
 constexpr char kLogTag[] = "YTMusicPresence";
-constexpr uint64_t kApplicationId = 1572968343231533076ULL;
+constexpr uint64_t kDefaultApplicationId = 1572968343231533076ULL;
+constexpr char kDefaultPlayBadgeAssetId[] = "1587101526332018811";
+constexpr char kPlayBadgeHoverText[] = "markremon3 on github";
 std::unique_ptr<discordpp::Client> client;
+uint64_t activeApplicationId = 0;
 struct PendingPresenceUpdate {
     std::optional<discordpp::Activity> activity;
     uint64_t generation;
@@ -66,8 +69,8 @@ void dispatchPresenceUpdate(discordpp::Activity activity, uint64_t generation) {
             __android_log_print(ANDROID_LOG_INFO, kLogTag, "Discord SDK Rich Presence update succeeded");
         } else {
             __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-                                "Discord SDK Rich Presence update failed: errorType=%d errorCode=%d",
-                                static_cast<int>(result.Type()), result.ErrorCode());
+                                "Discord SDK Rich Presence update failed: errorType=%d errorCode=%d error=%s",
+                                static_cast<int>(result.Type()), result.ErrorCode(), result.Error().c_str());
         }
         presenceUpdateInFlight = false;
         if (!pendingPresenceUpdate || !client) return;
@@ -86,8 +89,22 @@ void dispatchPresenceUpdate(discordpp::Activity activity, uint64_t generation) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativeStart(JNIEnv*, jobject) {
-    if (client) return JNI_TRUE;
+Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativeStart(JNIEnv*, jobject, jlong applicationId) {
+    const uint64_t targetAppId = applicationId > 0 ? static_cast<uint64_t>(applicationId) : kDefaultApplicationId;
+    if (client && activeApplicationId == targetAppId) return JNI_TRUE;
+    if (client) {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "Switching Discord SDK application ID from %llu to %llu",
+                            static_cast<unsigned long long>(activeApplicationId),
+                            static_cast<unsigned long long>(targetAppId));
+        ++presenceGeneration;
+        pendingPresenceUpdate.reset();
+        presenceUpdateInFlight = false;
+        client->ClearRichPresence();
+        discordpp::RunCallbacks();
+        client.reset();
+        activeApplicationId = 0;
+    }
     try {
         client = std::make_unique<discordpp::Client>();
         if (!*client) {
@@ -95,18 +112,23 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativeStart(JNIEnv*, jobject) {
             client.reset();
             return JNI_FALSE;
         }
-        client->SetApplicationId(kApplicationId);
+        client->SetApplicationId(targetAppId);
+        activeApplicationId = targetAppId;
         // Android's SDK 1.11 unauthenticated presence transport publishes against the
         // signed-in Discord app through UpdateRichPresence; OAuth/Client::Connect is not used.
-        __android_log_print(ANDROID_LOG_INFO, kLogTag, "Discord SDK client initialized; application ID configured");
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "Discord SDK client initialized; application ID=%llu configured",
+                            static_cast<unsigned long long>(targetAppId));
         return JNI_TRUE;
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Discord SDK initialization threw: %s", error.what());
         client.reset();
+        activeApplicationId = 0;
         return JNI_FALSE;
     } catch (...) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Discord SDK initialization threw an unknown exception");
         client.reset();
+        activeApplicationId = 0;
         return JNI_FALSE;
     }
 }
@@ -118,20 +140,26 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePump(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
-    JNIEnv* env, jobject, jstring title, jstring artist, jstring album, jstring artworkUrl,
+    JNIEnv* env, jobject, jstring appName, jstring smallImageAssetId,
+    jstring title, jstring artist, jstring album, jstring artworkUrl,
     jlong startMs, jlong endMs) {
     if (!client) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Rich Presence update rejected: SDK client is not initialized");
         return;
     }
+    const char* appNameChars = env->GetStringUTFChars(appName, nullptr);
+    const char* smallImageChars = env->GetStringUTFChars(smallImageAssetId, nullptr);
     const char* titleChars = env->GetStringUTFChars(title, nullptr);
     const char* artistChars = env->GetStringUTFChars(artist, nullptr);
     const char* albumChars = env->GetStringUTFChars(album, nullptr);
     const char* artworkChars = env->GetStringUTFChars(artworkUrl, nullptr);
+    const std::string appNameValue = cleanPresenceText(appNameChars);
+    const std::string resolvedAppName = appNameValue.empty() ? "YouTube Music" : appNameValue;
+    const std::string smallImageValue = (smallImageChars && *smallImageChars) ? std::string(smallImageChars) : std::string(kDefaultPlayBadgeAssetId);
     const std::string titleValue = cleanPresenceText(titleChars);
     std::string artistValue = cleanPresenceText(artistChars);
     discordpp::Activity activity;
-    activity.SetName("YouTube Music");
+    activity.SetName(resolvedAppName);
     activity.SetType(discordpp::ActivityTypes::Listening);
     activity.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
     if (!titleValue.empty()) activity.SetDetails(titleValue);
@@ -144,23 +172,25 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
         }
         activity.SetState(artistValue);
     }
-    activity.SetAssets(std::nullopt);
+    discordpp::ActivityAssets assets;
+    assets.SetSmallImage(smallImageValue);
+    assets.SetSmallText(kPlayBadgeHoverText);
     const std::string imageValue = artworkChars ? artworkChars : "";
     if (imageValue.rfind("https://", 0) == 0 && imageValue.size() <= 300) {
-        discordpp::ActivityAssets assets;
         assets.SetLargeImage(imageValue);
-        if (albumChars && std::string(albumChars).size() >= 2 && std::string(albumChars).size() <= 128) {
-            assets.SetLargeText(std::string(albumChars));
+        const std::string albumValue = cleanPresenceText(albumChars);
+        if (albumValue.size() >= 2 && albumValue.size() <= 128) {
+            assets.SetLargeText(albumValue);
         }
-        activity.SetAssets(assets);
         __android_log_print(ANDROID_LOG_INFO, kLogTag, "Rich Presence large image set from validated HTTPS image URL");
     } else if (!imageValue.empty()) {
         __android_log_print(ANDROID_LOG_WARN, kLogTag,
                             "Ignoring unsupported Discord image value: expected HTTPS URL of at most 300 characters");
     } else {
         __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                            "No Discord image URL supplied; cleared prior assets and Discord may show the application icon");
+                            "No Discord large image URL supplied; Discord may show the application icon with the play badge");
     }
+    activity.SetAssets(std::move(assets));
     // This publisher is called only for active playback. Paused/buffering states clear the
     // whole activity from PresenceService; do not send a timestamp-only partial update.
     activity.SetTimestamps(std::nullopt);
@@ -171,10 +201,14 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
         activity.SetTimestamps(timestamps);
     }
     __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                        "Submitting complete Listening activity: name=YouTube Music startMs=%lld endMs=%lld timestamps=%s",
+                        "Submitting complete Listening activity: name=%s appId=%llu startMs=%lld endMs=%lld timestamps=%s",
+                        resolvedAppName.c_str(),
+                        static_cast<unsigned long long>(activeApplicationId),
                         static_cast<long long>(startMs), static_cast<long long>(endMs),
                         startMs > 0 ? "set" : "explicitly cleared");
     dispatchPresenceUpdate(std::move(activity), presenceGeneration);
+    if (appNameChars) env->ReleaseStringUTFChars(appName, appNameChars);
+    if (smallImageChars) env->ReleaseStringUTFChars(smallImageAssetId, smallImageChars);
     if (titleChars) env->ReleaseStringUTFChars(title, titleChars);
     if (artistChars) env->ReleaseStringUTFChars(artist, artistChars);
     if (albumChars) env->ReleaseStringUTFChars(album, albumChars);
@@ -204,5 +238,6 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativeStop(JNIEnv*, jobject) {
         presenceUpdateInFlight = false;
         client->ClearRichPresence();
         client.reset();
+        activeApplicationId = 0;
     }
 }

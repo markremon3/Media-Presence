@@ -38,7 +38,7 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("YT-Music-Presence.apk")
+            output.outputFileName.set("Media-Presence.apk")
         }
     }
 }

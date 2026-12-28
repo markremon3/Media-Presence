@@ -18,10 +18,11 @@ class PresenceApp : Application() {
             .putString("track", "")
             .putString("playbackState", "")
             .putString("artworkPath", "")
+            .putString(MediaPlayerSource.ACTIVE_PREF_KEY, "")
             .apply()
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(PresenceService.CHANNEL, "Music presence", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(PresenceService.CHANNEL, "Media presence", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }

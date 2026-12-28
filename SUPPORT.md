@@ -1,6 +1,6 @@
 # Support
 
-For help with YT Music Presence:
+For help with Media Presence:
 
 - **Questions and setup help:** use [GitHub Issues](https://github.com/markremon3/YT-Music-Presence/issues) and describe the question clearly. Discussions are not currently configured.
 - **Bug reports:** use the [Bug Report issue template](https://github.com/markremon3/YT-Music-Presence/issues/new?template=bug_report.md).

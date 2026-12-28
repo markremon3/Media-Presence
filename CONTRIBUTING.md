@@ -32,7 +32,7 @@ The AAR provides the Prefab package imported by `app/src/main/cpp/CMakeLists.txt
 Use Android Studio's SDK Manager to install the required Android SDK, NDK, and CMake versions, then sync Gradle. Build **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The debug APK is expected at:
 
 ```text
-app/build/outputs/apk/debug/YT-Music-Presence.apk
+app/build/outputs/apk/debug/Media-Presence.apk
 ```
 
 Before submitting, build locally and manually test any changed behavior on a device when possible. Do not include screenshots unless they are genuine project screenshots.
@@ -48,7 +48,7 @@ Before submitting, build locally and manually test any changed behavior on a dev
 
 ## Code expectations
 
-- Preserve MediaSession filtering to `com.google.android.apps.youtube.music`.
+- Preserve MediaSession filtering to the supported player packages (`MediaPlayerSource`).
 - Preserve Notification Listener Access onboarding and foreground-service lifecycle behavior.
 - Preserve queue artwork matching, URL validation, local artwork caching, and existing Discord SDK/JNI integration.
 - Preserve play, pause, buffering, stop, and timestamp behavior unless a reviewed bug fix explicitly targets it.

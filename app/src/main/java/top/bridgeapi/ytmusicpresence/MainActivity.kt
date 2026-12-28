@@ -91,18 +91,42 @@ class MainActivity : AppCompatActivity() {
             setPadding(22.dp(), 18.dp(), 22.dp(), 24.dp())
             setBackgroundColor(COLOR_BACKGROUND)
 
-            addView(styledText(12f, COLOR_ACCENT, bold = true).apply {
-                text = "MUSIC PRESENCE"
-                letterSpacing = 0.12f
+            val headerRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                setPadding(0, 0, 0, 18.dp())
+            }
+            val titleColumn = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(styledText(12f, COLOR_ACCENT, bold = true).apply {
+                    text = "DISCORD RICH PRESENCE"
+                    letterSpacing = 0.12f
+                })
+                addView(styledText(27f, COLOR_TEXT, bold = true).apply {
+                    text = "Media Presence"
+                    setPadding(0, 3.dp(), 0, 0)
+                })
+                addView(styledText(14f, COLOR_MUTED).apply {
+                    text = "Share what you’re listening to"
+                    setPadding(0, 3.dp(), 0, 0)
+                })
+            }
+            val menuButton = TextView(this@MainActivity).apply {
+                text = "\u22EE"
+                textSize = 22f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(COLOR_TEXT)
+                gravity = Gravity.CENTER
+                contentDescription = "Detection settings"
+                background = roundedBackground(COLOR_CARD, 14.dp(), COLOR_STROKE)
+                setOnClickListener { showDetectionSettingsDialog() }
+            }
+            headerRow.addView(titleColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            headerRow.addView(menuButton, LinearLayout.LayoutParams(44.dp(), 44.dp()).apply {
+                marginStart = 12.dp()
+                topMargin = 4.dp()
             })
-            addView(styledText(27f, COLOR_TEXT, bold = true).apply {
-                text = "YT Music Presence"
-                setPadding(0, 3.dp(), 0, 0)
-            })
-            addView(styledText(14f, COLOR_MUTED).apply {
-                text = "Share what you’re listening to"
-                setPadding(0, 3.dp(), 0, 18.dp())
-            })
+            addView(headerRow)
 
             val statusCard = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -152,7 +176,7 @@ class MainActivity : AppCompatActivity() {
             accessStatus.setPadding(0, 8.dp(), 0, 0)
             accessCard.addView(accessStatus)
             accessCard.addView(styledText(13f, COLOR_MUTED).apply {
-                text = "Notification Access lets Android expose active media sessions. This app reads only YouTube Music playback metadata and does not read notification contents."
+                text = "Notification Access lets Android expose active media sessions. This app reads playback metadata only from the selected player and does not read notification contents."
                 setPadding(0, 5.dp(), 0, 0)
             })
             addView(accessCard)
@@ -194,7 +218,46 @@ class MainActivity : AppCompatActivity() {
         if (waitingForAccess) {
             prefs.edit().putBoolean("pendingAccessStart", false).apply()
             if (accessEnabled) startSharingWithNotificationPrompt()
-            else android.widget.Toast.makeText(this, "Notification Access was not enabled. Sharing cannot detect YouTube Music without it.", android.widget.Toast.LENGTH_LONG).show()
+            else android.widget.Toast.makeText(this, "Notification Access was not enabled. Sharing cannot detect playback without it.", android.widget.Toast.LENGTH_LONG).show()
+        }
+        refreshUi()
+    }
+
+    private fun showDetectionSettingsDialog() {
+        val prefs = getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE)
+        val modes = PlayerSelectionMode.entries
+        val current = PlayerSelectionMode.fromPref(prefs.getString(PlayerSelectionMode.PREF_KEY, null))
+        val checkedIndex = modes.indexOf(current).coerceAtLeast(0)
+        val labels = modes.map { it.menuLabel }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Player detection")
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                selectDetectionMode(modes[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun selectDetectionMode(mode: PlayerSelectionMode) {
+        val prefs = getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE)
+        val current = PlayerSelectionMode.fromPref(prefs.getString(PlayerSelectionMode.PREF_KEY, null))
+        if (current == mode) return
+        val isSharing = prefs.getBoolean("enabled", false)
+        prefs.edit().putString(PlayerSelectionMode.PREF_KEY, mode.prefValue).apply()
+        if (isSharing) {
+            PresenceService.notifyPlayerChanged(this)
+        } else {
+            prefs.edit()
+                .putString("title", "")
+                .putString("artist", "")
+                .putString("album", "")
+                .putString("track", "")
+                .putString("playbackState", "")
+                .putString("artworkPath", "")
+                .putString(MediaPlayerSource.ACTIVE_PREF_KEY, mode.pinnedPlayer?.prefValue.orEmpty())
+                .apply()
         }
         refreshUi()
     }
@@ -224,7 +287,7 @@ class MainActivity : AppCompatActivity() {
     private fun showNotificationAccessExplanation() {
         AlertDialog.Builder(this)
             .setTitle("Allow Notification Access")
-            .setMessage("Android requires Notification Access for this app to read active MediaSessions from YouTube Music. We filter by YouTube Music's package name and do not inspect notification text. Without access, playback cannot be detected and Discord presence cannot be updated.")
+            .setMessage("Android requires Notification Access for this app to read active MediaSessions from the selected player. We filter by that player's package name and do not inspect notification text. Without access, playback cannot be detected and Discord presence cannot be updated.")
             .setPositiveButton("Open Settings") { _, _ -> openNotificationAccessSettings() }
             .setNegativeButton("Not now") { _, _ ->
                 getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE).edit().putBoolean("pendingAccessStart", false).apply()
@@ -263,10 +326,20 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE)
         val hasAccess = MediaSessionAccessListener.isEnabled(this)
         val isSharing = prefs.getBoolean("enabled", false)
+        val mode = PlayerSelectionMode.fromPref(prefs.getString(PlayerSelectionMode.PREF_KEY, null))
+        val detectedPlayer = MediaPlayerSource.fromPref(prefs.getString(MediaPlayerSource.ACTIVE_PREF_KEY, null))
+        val modeSuffix = when (val pinned = mode.pinnedPlayer) {
+            null -> if (isSharing && detectedPlayer != null) "${detectedPlayer.shortLabel} (Auto)" else "Smart Detection"
+            else -> pinned.shortLabel
+        }
+        val emptyTrackLabel = when (val pinned = mode.pinnedPlayer) {
+            null -> "No active media track"
+            else -> "No active ${pinned.displayName} track"
+        }
         accessStatus.text = if (hasAccess) "Notification Access: Enabled" else "Notification Access: Required"
-        status.text = if (isSharing) "Currently sharing" else "Not sharing"
+        status.text = if (isSharing) "Currently sharing · $modeSuffix" else "Not sharing · $modeSuffix"
         statusDot.background = circleBackground(if (isSharing) COLOR_GREEN else COLOR_STOPPED)
-        title.text = prefs.getString("title", "").takeUnless { it.isNullOrBlank() } ?: "No active YouTube Music track"
+        title.text = prefs.getString("title", "").takeUnless { it.isNullOrBlank() } ?: emptyTrackLabel
         artist.text = prefs.getString("artist", "").orEmpty()
         album.text = prefs.getString("album", "").orEmpty()
         artist.visibility = if (artist.text.isNullOrBlank()) View.GONE else View.VISIBLE

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "YT-Music-Presence"
+rootProject.name = "Media-Presence"
 include(":app")
