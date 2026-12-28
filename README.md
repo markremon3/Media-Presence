@@ -48,11 +48,26 @@ Download the latest APK from [GitHub Releases](https://github.com/markremon3/Med
 6. Start playback in **YouTube Music**, **YouTube**, or **Lark Player** while signed in to the official Discord app. Use the top-right **`⋮`** menu if you want to pin detection to a specific player.
 7. Tap **Stop Sharing** in Media Presence or use **Stop sharing** in its notification when you are done.
 
+### Play Protect & Android 13+ install warnings
+
+Because Media Presence is distributed outside the Google Play Store and requires Android's **Notification Listener Access** (`BIND_NOTIFICATION_LISTENER_SERVICE`) to read active media sessions, Android may show one or both of these built-in sideload protections:
+
+1. **Google Play Protect — *"App blocked to protect your device"* (with only a *"Got it"* button):**
+   - **Why it happens:** In regions where Google Play Protect's **Enhanced Fraud Protection** is enabled, Android automatically blocks APKs sideloaded from browsers, Downloads, file managers, or messaging apps if they declare Notification Access. This is a blanket rule for sideloaded apps using that permission, not a malware flag.
+   - **How to install:**
+     - **With a PC (recommended — keeps Play Protect on):** Connect your phone with USB debugging enabled and run `adb install Media-Presence.apk`.
+     - **Directly on your phone:** Open **Google Play Store → profile icon → Play Protect → ⚙️ (Settings)**, temporarily turn off **Scan apps with Play Protect**, install `Media-Presence.apk`, and then turn **Scan apps with Play Protect** back on.
+
+2. **Android 13+ — *"App was denied access"* / *"Restricted setting"* when toggling Notification Access:**
+   - Tap **Open App Info** in Media Presence's permission prompt (or go to **Settings → Apps → Media Presence**).
+   - Tap the top-right **`⋮`** menu (or scroll to the bottom on newer Android 15+ builds) → **Allow restricted settings** and confirm with your PIN/fingerprint.
+   - Return to **Notification access** and toggle **Media Presence** on.
+
 ### Permissions and access
 
 | Access | Required? | Why |
 | --- | --- | --- |
-| Notification Listener Access | Yes | Lets Android expose active MediaSessions from other apps. The app filters for YouTube Music and reads playback metadata, not notification contents. |
+| Notification Listener Access | Yes | Lets Android expose active MediaSessions from other apps. The app filters for the supported media players and reads playback metadata, not notification contents. |
 | Notifications (`POST_NOTIFICATIONS`, Android 13+) | Optional | Controls notification display permission for the ongoing sharing service notification. It is separate from MediaSession access. |
 | Internet | Yes, granted automatically by Android | Used by the Discord Social SDK and to let Discord retrieve an eligible HTTPS artwork image URL. No runtime prompt is shown. |
 | Foreground service | Used while sharing | Keeps the user-started playback monitor active and provides a persistent service notification. Android handles this through the app's service; there is no separate runtime permission prompt for this manifest permission. |
