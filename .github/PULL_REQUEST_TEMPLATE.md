@@ -11,7 +11,7 @@ Link an issue if one exists, or write `N/A`.
 - [ ] I reviewed the change for unintended behavior changes.
 - [ ] I built the affected variant locally, or explained why a build was not possible.
 - [ ] I manually tested relevant Android behavior where device testing was possible.
-- [ ] I checked playback detection and YouTube Music package filtering if touched.
+- [ ] I checked playback detection and supported player package filtering (Auto and manual modes) if touched.
 - [ ] I checked permissions and foreground-service behavior if touched.
 - [ ] I checked artwork matching/validation/caching if touched.
 - [ ] I checked Discord activity formatting, clearing, and timestamps if touched.

@@ -114,50 +114,31 @@ The AAR supplies the Prefab package that CMake links as `discord_partner_sdk::di
 
 Use Android Studio's SDK Manager to install Android SDK Platform 37, NDK 28.2.13676358, and CMake 3.22.1. Ensure Android Studio uses JDK 17.
 
-### 3. Build the debug APK
+### 3. Build the APK
 
-Open the repository root in Android Studio, allow Gradle sync to complete, then choose **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The configured debug APK filename and output path are:
+Open the repository root in Android Studio, allow Gradle sync to complete, then build via Android Studio or the included Gradle Wrapper:
 
-```text
-app/build/outputs/apk/debug/Media-Presence.apk
-```
+- **Debug APK:** `./gradlew :app:assembleDebug` → `app/build/outputs/apk/debug/Media-Presence.apk`
+- **Signed Release APK:** create a local `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) pointing to your private keystore and run `./gradlew :app:assembleRelease` → `app/build/outputs/apk/release/Media-Presence.apk`
 
-The Gradle Wrapper files are included. Do not commit the locally downloaded SDK, `local.properties`, generated build output, or signing material.
+Do not commit the locally downloaded SDK, `local.properties`, `keystore.properties`, keystores, backups, or generated build output.
 
 ## Troubleshooting
 
 - **No track appears:** confirm a supported player is playing, sharing is enabled, the top-right **`⋮`** menu is set to **Smart Detection (Auto)** (or the right player), and Notification Listener Access is enabled for this app.
 - **Android settings opened but sharing did not start:** return to Media Presence after granting access. If access was denied, press Start Sharing again and grant it.
-- **Discord activity is missing:** make sure the official Discord Android app is installed and signed in, sharing is active, and the app has not been stopped by Android's foreground-service controls.
-- **Artwork is missing in Discord:** the current track may expose only local artwork. Discord needs a usable HTTPS URL; local bitmap artwork remains available only inside this app.
+- **Discord activity is missing:** make sure the official Discord Android app is installed and signed in, sharing is active, and the app has not been stopped by Android's foreground-service controls or OEM battery restrictions.
+- **Artwork is missing in Discord:** the app first tries supplied HTTPS artwork, then public YouTube/iTunes lookup, then a scaled fallback upload of the local bitmap. If the device is offline or the player supplied no artwork, Discord falls back to the player's application icon with the play badge.
 - **Gradle reports that the Discord SDK AAR or Prefab package is missing:** check the SDK version and exact local directory structure above. Do not add the SDK binaries to Git.
 - **The foreground-service notification is absent from the notification drawer on Android 13+:** grant `POST_NOTIFICATIONS`. Notification Listener Access is a separate required setting.
 - **Build tools are missing:** install the exact SDK, NDK, CMake, and JDK versions listed above, then sync again.
 
-## Known limitations and roadmap
+## Known limitations
 
-Known limitations:
-
-- Discord artwork depends on an accepted HTTPS image URL. Local-only artwork cannot be shown directly by Discord.
-- Discord presence is cleared during pause and buffering; a frozen progress timer is not represented.
-- The service currently declares the `dataSync` foreground-service type. Its fit for ongoing MediaSession monitoring needs platform and distribution-policy review before a Google Play release. The app currently targets API 34.
-- A contributor needs authorized access to the proprietary Discord Social SDK to build from source.
-- No screenshots, public release APK, community discussion URL, security contact, or project license has been supplied yet.
-
-Planned investigation and contributions (not implemented features):
-
-- Add genuine app and Discord activity screenshots supplied by the maintainer.
-- Review foreground-service classification and target-SDK requirements for future Android releases.
-- Expand device compatibility and regression testing.
-- Add automated tests for metadata parsing and queue artwork matching where practical.
-
-## Screenshots
-
-Screenshots will be added when real images are supplied. See [`docs/assets/README.md`](docs/assets/README.md) for the requested assets.
-
-- [SCREENSHOT PLACEHOLDER: Main application interface]
-- [SCREENSHOT PLACEHOLDER: Discord Rich Presence activity]
-- [SCREENSHOT PLACEHOLDER: Launcher icon preview]
+- Discord presence is cleared during pause and buffering (after a 2-second seek grace window on YouTube); a frozen progress timer is not represented.
+- Discord's client rate-limits Rich Presence updates, so rapid track changes can take a few seconds to reflect in Discord.
+- The service currently declares the `dataSync` foreground-service type and targets API 34.
+- Building from source requires authorized access to the proprietary Discord Social SDK (`1.11.24259`).
 
 ## License and third-party software
 
