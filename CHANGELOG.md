@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0 - 2026-12-28
 
 - Renamed the app, UI, notification, and APK output (`Media-Presence.apk`) to **Media Presence**.
 - Added multi-player support for **YouTube Music**, **YouTube**, and **Lark Player**, each with its own Discord Application ID and `"Listening to <Player>"` header.

@@ -2,11 +2,11 @@
 
 Media Presence is a native Android application that detects active playback from supported media apps (**YouTube Music**, **YouTube**, and **Lark Player**) and publishes it as Discord Rich Presence using Discord's official Social SDK. Playback detection runs locally through Android MediaSession APIs; the app does not depend on PlayPresence or a separate playback service.
 
-[Download Media Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)
+[Download Media Presence for Android](https://github.com/markremon3/Media-Presence/releases/latest)
 
-**Repository:** [`markremon3/YT-Music-Presence`](https://github.com/markremon3/YT-Music-Presence)  
-**APK downloads:** [Download Media Presence for Android](https://github.com/markremon3/YT-Music-Presence/releases/latest)  
-**Bug reports and requests:** [GitHub Issues](https://github.com/markremon3/YT-Music-Presence/issues)
+**Repository:** [`markremon3/Media-Presence`](https://github.com/markremon3/Media-Presence)  
+**APK downloads:** [Download Media Presence for Android](https://github.com/markremon3/Media-Presence/releases/latest)  
+**Bug reports and requests:** [GitHub Issues](https://github.com/markremon3/Media-Presence/issues)
 
 The original application source is licensed under the [MIT License](LICENSE). Third-party software remains under its own terms. In particular, Discord's proprietary Social SDK is not included in this repository and is not relicensed by the MIT notice.
 
@@ -37,7 +37,7 @@ The project currently targets API 34.
 
 ## Install the APK (for users)
 
-Download the latest APK from [GitHub Releases](https://github.com/markremon3/YT-Music-Presence/releases/latest). Installing a released APK does not require Android Studio, a computer, developer tools, or the Discord Social SDK.
+Download the latest APK from [GitHub Releases](https://github.com/markremon3/Media-Presence/releases/latest). Installing a released APK does not require Android Studio, a computer, developer tools, or the Discord Social SDK.
 
 1. Download `Media-Presence.apk` from the release page to your Android phone.
 2. Open the downloaded APK. If Android asks, allow your browser or file manager to install apps from this source (**Install unknown apps**), then confirm installation.
