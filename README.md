@@ -43,6 +43,7 @@ Download the latest APK from [GitHub Releases](https://github.com/markremon3/Med
 2. Open the downloaded APK. If Android asks, allow your browser or file manager to install apps from this source (**Install unknown apps**), then confirm installation.
 3. Open **Media Presence** and tap **Start Sharing**.
 4. On first use, the app explains why **Notification Listener Access** is needed and opens Android's settings. Enable access for **Media Presence**, then return to the app.
+   - **Android 13+ ("App was denied access" / Restricted setting):** Android blocks Notification Access for sideloaded APKs until unlocked. Tap **Open App Info** in the prompt (or go to **Settings → Apps → Media Presence**), tap the top-right **`⋮`** menu (or scroll to the bottom on Android 15+) → **Allow restricted settings**, then return to **Notification access** and toggle **Media Presence** on.
 5. On Android 13 and newer, the app may ask for **Notifications** permission to display the persistent sharing notification and its **Stop sharing** action.
 6. Start playback in **YouTube Music**, **YouTube**, or **Lark Player** while signed in to the official Discord app. Use the top-right **`⋮`** menu if you want to pin detection to a specific player.
 7. Tap **Stop Sharing** in Media Presence or use **Stop sharing** in its notification when you are done.
@@ -125,6 +126,7 @@ Do not commit the locally downloaded SDK, `local.properties`, `keystore.properti
 
 ## Troubleshooting
 
+- **"App was denied access" / "Restricted setting" when enabling Notification Access (Android 13+):** Open **Settings → Apps → Media Presence** (or tap **Open App Info** inside the app's permission dialog), tap the top-right **`⋮`** menu (or scroll to the bottom on newer Android skins) → **Allow restricted settings**, confirm with your PIN/fingerprint, then toggle **Notification access** on.
 - **No track appears:** confirm a supported player is playing, sharing is enabled, the top-right **`⋮`** menu is set to **Smart Detection (Auto)** (or the right player), and Notification Listener Access is enabled for this app.
 - **Android settings opened but sharing did not start:** return to Media Presence after granting access. If access was denied, press Start Sharing again and grant it.
 - **Discord activity is missing:** make sure the official Discord Android app is installed and signed in, sharing is active, and the app has not been stopped by Android's foreground-service controls or OEM battery restrictions.

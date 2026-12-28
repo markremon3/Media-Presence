@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -285,14 +286,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showNotificationAccessExplanation() {
-        AlertDialog.Builder(this)
+        val message = buildString {
+            append("Android requires Notification Access for this app to read active MediaSessions from supported players. We filter by supported player package names and do not inspect notification text.")
+            if (Build.VERSION.SDK_INT >= 33) {
+                append("\n\nIf Android shows \"App was denied access\" or \"Restricted setting\", tap Open App Info, enable \"Allow restricted settings\" (from the top-right ⋮ menu or bottom of App Info), then return and enable Notification Access.")
+            }
+        }
+        val builder = AlertDialog.Builder(this)
             .setTitle("Allow Notification Access")
-            .setMessage("Android requires Notification Access for this app to read active MediaSessions from the selected player. We filter by that player's package name and do not inspect notification text. Without access, playback cannot be detected and Discord presence cannot be updated.")
+            .setMessage(message)
             .setPositiveButton("Open Settings") { _, _ -> openNotificationAccessSettings() }
             .setNegativeButton("Not now") { _, _ ->
                 getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE).edit().putBoolean("pendingAccessStart", false).apply()
             }
-            .show()
+        if (Build.VERSION.SDK_INT >= 33) {
+            builder.setNeutralButton("Open App Info") { _, _ ->
+                getSharedPreferences(PresenceService.PREFS, MODE_PRIVATE).edit().putBoolean("pendingAccessStart", false).apply()
+                openAppInfoSettings()
+            }
+        }
+        builder.show()
+    }
+
+    private fun openAppInfoSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        runCatching { startActivity(intent) }
+            .onFailure {
+                android.util.Log.e(TAG, "Could not open App Info settings", it)
+                android.widget.Toast.makeText(this, "Open Android Settings > Apps > Media Presence > ⋮ > Allow restricted settings.", android.widget.Toast.LENGTH_LONG).show()
+            }
     }
 
     private fun openNotificationAccessSettings() {
