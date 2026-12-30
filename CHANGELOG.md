@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.0 - 2026-12-30
+
+- Matched Discord Rich Presence formatting and interactivity with the Chrome extension:
+  - YouTube now publishes as **Watching YouTube** (Activity type `Watching`), while YouTube Music and Lark Player publish as **Listening to `<Player>`** with `StatusDisplayTypes::Details`.
+  - Added clickable Discord links for song/video title (`details_url`), artist/channel (`state_url`), and cover artwork (`large_url`).
+  - Added YouTube Music InnerTube (`WEB_REMIX`) lookup for watch, artist channel, and album links (falling back to YouTube search), extracted YouTube channel URLs from InnerTube search, and extracted iTunes `trackViewUrl`/`artistViewUrl`/`collectionViewUrl` for Lark Player.
+  - Added UTF-8-safe truncation (≤ 128 bytes), 1-character zero-width-space padding, and title fallback for `large_text` when album text is blank.
+  - Extended the metadata grace window to cover link lookups without firing unnecessary bitmap uploads when Discord artwork is already known.
+
 ## v2.0.0 - 2026-12-28
 
 - Renamed the app, UI, notification, and APK output (`Media-Presence.apk`) to **Media Presence**.

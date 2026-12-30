@@ -15,6 +15,10 @@ constexpr char kLogTag[] = "YTMusicPresence";
 constexpr uint64_t kDefaultApplicationId = 1572968343231533076ULL;
 constexpr char kDefaultPlayBadgeAssetId[] = "1587101526332018811";
 constexpr char kPlayBadgeHoverText[] = "markremon3 on github";
+constexpr char kZeroWidthSpace[] = "\xE2\x80\x8B";
+constexpr size_t kPresenceTextLimit = 128;
+constexpr size_t kPresenceUrlLimit = 256;
+
 std::unique_ptr<discordpp::Client> client;
 uint64_t activeApplicationId = 0;
 struct PendingPresenceUpdate {
@@ -46,6 +50,47 @@ std::string cleanPresenceText(const char* raw) {
         return {};
     }
     return text;
+}
+
+std::string cleanPresenceUrl(const char* raw) {
+    if (!raw) return {};
+    std::string text(raw);
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = text.find_last_not_of(" \t\r\n");
+    text = text.substr(first, last - first + 1);
+    if (text.size() < 2 || text.size() > kPresenceUrlLimit) return {};
+    if (text.rfind("https://", 0) != 0 && text.rfind("http://", 0) != 0) return {};
+    for (char character : text) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte <= 0x20 || byte == 0x7f) return {};
+    }
+    return text;
+}
+
+size_t utf8CharCount(const std::string& text) {
+    size_t count = 0;
+    for (unsigned char byte : text) {
+        if ((byte & 0xC0) != 0x80) ++count;
+    }
+    return count;
+}
+
+std::string truncateUtf8(const std::string& text, size_t maxBytes = kPresenceTextLimit) {
+    if (text.size() <= maxBytes) return text;
+    size_t end = maxBytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) {
+        --end;
+    }
+    return text.substr(0, end);
+}
+
+std::string formatPresenceText(const std::string& text) {
+    std::string out = truncateUtf8(text, kPresenceTextLimit);
+    if (!out.empty() && utf8CharCount(out) < 2) {
+        out += kZeroWidthSpace;
+    }
+    return out;
 }
 
 bool hasByPrefix(const std::string& text) {
@@ -140,8 +185,11 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePump(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
-    JNIEnv* env, jobject, jstring appName, jstring smallImageAssetId,
-    jstring title, jstring artist, jstring album, jstring artworkUrl,
+    JNIEnv* env, jobject,
+    jstring appName, jint activityType, jboolean useDetailsStatusDisplay,
+    jstring smallImageAssetId,
+    jstring title, jstring artist, jstring album,
+    jstring artworkUrl, jstring detailsUrl, jstring stateUrl, jstring largeUrl,
     jlong startMs, jlong endMs) {
     if (!client) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Rich Presence update rejected: SDK client is not initialized");
@@ -153,16 +201,34 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
     const char* artistChars = env->GetStringUTFChars(artist, nullptr);
     const char* albumChars = env->GetStringUTFChars(album, nullptr);
     const char* artworkChars = env->GetStringUTFChars(artworkUrl, nullptr);
+    const char* detailsUrlChars = env->GetStringUTFChars(detailsUrl, nullptr);
+    const char* stateUrlChars = env->GetStringUTFChars(stateUrl, nullptr);
+    const char* largeUrlChars = env->GetStringUTFChars(largeUrl, nullptr);
+
     const std::string appNameValue = cleanPresenceText(appNameChars);
     const std::string resolvedAppName = appNameValue.empty() ? "YouTube Music" : appNameValue;
     const std::string smallImageValue = (smallImageChars && *smallImageChars) ? std::string(smallImageChars) : std::string(kDefaultPlayBadgeAssetId);
     const std::string titleValue = cleanPresenceText(titleChars);
+    const std::string paddedTitle = formatPresenceText(titleValue);
     std::string artistValue = cleanPresenceText(artistChars);
+    const std::string albumValue = cleanPresenceText(albumChars);
+    const std::string detailsUrlValue = cleanPresenceUrl(detailsUrlChars);
+    const std::string stateUrlValue = cleanPresenceUrl(stateUrlChars);
+    const std::string largeUrlValue = cleanPresenceUrl(largeUrlChars);
+
     discordpp::Activity activity;
     activity.SetName(resolvedAppName);
-    activity.SetType(discordpp::ActivityTypes::Listening);
-    activity.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
-    if (!titleValue.empty()) activity.SetDetails(titleValue);
+    activity.SetType(activityType == 3 ? discordpp::ActivityTypes::Watching : discordpp::ActivityTypes::Listening);
+    if (useDetailsStatusDisplay) {
+        activity.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
+    }
+
+    if (!paddedTitle.empty()) {
+        activity.SetDetails(paddedTitle);
+        if (!detailsUrlValue.empty()) {
+            activity.SetDetailsUrl(detailsUrlValue);
+        }
+    }
     if (!artistValue.empty()) {
         if (hasByPrefix(artistValue)) {
             artistValue[0] = 'B';
@@ -170,17 +236,25 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
         } else {
             artistValue = "By " + artistValue;
         }
-        activity.SetState(artistValue);
+        const std::string formattedArtist = formatPresenceText(artistValue);
+        activity.SetState(formattedArtist);
+        if (!stateUrlValue.empty()) {
+            activity.SetStateUrl(stateUrlValue);
+        }
     }
+
     discordpp::ActivityAssets assets;
     assets.SetSmallImage(smallImageValue);
     assets.SetSmallText(kPlayBadgeHoverText);
     const std::string imageValue = artworkChars ? artworkChars : "";
     if (imageValue.rfind("https://", 0) == 0 && imageValue.size() <= 300) {
         assets.SetLargeImage(imageValue);
-        const std::string albumValue = cleanPresenceText(albumChars);
-        if (albumValue.size() >= 2 && albumValue.size() <= 128) {
-            assets.SetLargeText(albumValue);
+        const std::string largeText = !albumValue.empty() ? formatPresenceText(albumValue) : paddedTitle;
+        if (!largeText.empty()) {
+            assets.SetLargeText(largeText);
+        }
+        if (!largeUrlValue.empty()) {
+            assets.SetLargeUrl(largeUrlValue);
         }
         __android_log_print(ANDROID_LOG_INFO, kLogTag, "Rich Presence large image set from validated HTTPS image URL");
     } else if (!imageValue.empty()) {
@@ -191,6 +265,7 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
                             "No Discord large image URL supplied; Discord may show the application icon with the play badge");
     }
     activity.SetAssets(std::move(assets));
+
     // This publisher is called only for active playback. Paused/buffering states clear the
     // whole activity from PresenceService; do not send a timestamp-only partial update.
     activity.SetTimestamps(std::nullopt);
@@ -201,18 +276,25 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
         activity.SetTimestamps(timestamps);
     }
     __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                        "Submitting complete Listening activity: name=%s appId=%llu startMs=%lld endMs=%lld timestamps=%s",
+                        "Submitting Discord activity: name=%s type=%d appId=%llu detailsUrl=%d stateUrl=%d largeUrl=%d startMs=%lld endMs=%lld",
                         resolvedAppName.c_str(),
+                        static_cast<int>(activityType),
                         static_cast<unsigned long long>(activeApplicationId),
-                        static_cast<long long>(startMs), static_cast<long long>(endMs),
-                        startMs > 0 ? "set" : "explicitly cleared");
+                        detailsUrlValue.empty() ? 0 : 1,
+                        stateUrlValue.empty() ? 0 : 1,
+                        largeUrlValue.empty() ? 0 : 1,
+                        static_cast<long long>(startMs), static_cast<long long>(endMs));
     dispatchPresenceUpdate(std::move(activity), presenceGeneration);
+
     if (appNameChars) env->ReleaseStringUTFChars(appName, appNameChars);
     if (smallImageChars) env->ReleaseStringUTFChars(smallImageAssetId, smallImageChars);
     if (titleChars) env->ReleaseStringUTFChars(title, titleChars);
     if (artistChars) env->ReleaseStringUTFChars(artist, artistChars);
     if (albumChars) env->ReleaseStringUTFChars(album, albumChars);
     if (artworkChars) env->ReleaseStringUTFChars(artworkUrl, artworkChars);
+    if (detailsUrlChars) env->ReleaseStringUTFChars(detailsUrl, detailsUrlChars);
+    if (stateUrlChars) env->ReleaseStringUTFChars(stateUrl, stateUrlChars);
+    if (largeUrlChars) env->ReleaseStringUTFChars(largeUrl, largeUrlChars);
 }
 
 extern "C" JNIEXPORT void JNICALL

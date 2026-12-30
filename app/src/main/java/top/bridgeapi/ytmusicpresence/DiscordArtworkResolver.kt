@@ -18,13 +18,27 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Resolves a public HTTPS artwork URL for Discord when a player (such as YouTube or Lark Player)
- * only exposes local MediaSession bitmaps:
- *  1. Public lookup first (YouTube thumbnail search for YouTube; iTunes Search API for music players).
- *  2. Fallback to uploading the scaled local album-art bitmap to Catbox if no confident match is found.
+ * Resolves public HTTPS artwork URLs and clickable Discord Rich Presence links:
+ *  - YouTube Music: YouTube Music InnerTube (WEB_REMIX) songs search, falling back to YouTube search / iTunes.
+ *  - YouTube: YouTube InnerTube search (thumbnail + watch link + channel link).
+ *  - Lark Player: iTunes Search API (600x600 cover + track/artist/album links).
+ *  - Fallback (only when needsArtwork is true): uploads the scaled local cover bitmap to Catbox.
  */
 internal class DiscordArtworkResolver {
-    data class ResolvedArtwork(val url: String, val source: Playback.ArtworkSource)
+    data class ResolvedArtwork(
+        val url: String? = null,
+        val source: Playback.ArtworkSource? = null,
+        val detailsUrl: String? = null,
+        val stateUrl: String? = null,
+        val largeUrl: String? = null
+    )
+
+    private data class TrackLookupResult(
+        val artworkUrl: String? = null,
+        val detailsUrl: String? = null,
+        val stateUrl: String? = null,
+        val largeUrl: String? = null
+    )
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ytm-discord-artwork").apply { isDaemon = true }
@@ -45,8 +59,15 @@ internal class DiscordArtworkResolver {
         album: String,
         durationMs: Long?,
         bitmap: Bitmap?,
+        needsArtwork: Boolean = true,
+        needsLinks: Boolean = true,
         onResolved: (ResolvedArtwork?) -> Unit
     ) {
+        if (!needsArtwork && !needsLinks) {
+            onResolved(null)
+            return
+        }
+
         val cacheKey = listOf(
             player.prefValue,
             normalizeText(title),
@@ -54,35 +75,72 @@ internal class DiscordArtworkResolver {
             normalizeText(album)
         ).joinToString("|")
 
-        // Snapshot JPEG bytes up front on caller/background-safe copy so recycled bitmaps cannot crash later.
-        val jpegBytes = bitmap?.let(::compressBitmapToJpeg)
+        // Snapshot JPEG bytes up front only when artwork is actually needed.
+        val jpegBytes = if (needsArtwork) bitmap?.let(::compressBitmapToJpeg) else null
 
         executor.execute {
             val cached = synchronized(trackCache) {
                 if (trackCache.containsKey(cacheKey)) true to trackCache[cacheKey] else false to null
             }
-            if (cached.first && (cached.second != null || jpegBytes == null)) {
-                onResolved(cached.second)
-                return@execute
+            if (cached.first) {
+                val hit = cached.second
+                val missingArtwork = needsArtwork && hit?.url.isNullOrBlank() && jpegBytes != null
+                val missingLinks = needsLinks && hit?.detailsUrl.isNullOrBlank() && hit?.stateUrl.isNullOrBlank()
+                if (!missingArtwork && !missingLinks) {
+                    onResolved(hit)
+                    return@execute
+                }
             }
 
-            val lookupUrl = when (player) {
-                MediaPlayerSource.YOUTUBE -> lookupYouTubeThumbnail(title, artist, durationMs)
-                MediaPlayerSource.LARK_PLAYER,
-                MediaPlayerSource.YOUTUBE_MUSIC -> lookupItunesArtwork(title, artist, album, durationMs)
+            var lookupResult: TrackLookupResult? = when (player) {
+                MediaPlayerSource.YOUTUBE ->
+                    lookupYouTubeVideo(title, artist, durationMs, forMusic = false)
+                MediaPlayerSource.YOUTUBE_MUSIC -> {
+                    lookupYouTubeMusicTrack(title, artist, album, durationMs)
+                        ?: lookupYouTubeVideo(title, artist, durationMs, forMusic = true)
+                }
+                MediaPlayerSource.LARK_PLAYER ->
+                    lookupItunesTrack(title, artist, album, durationMs)
             }
 
-            val result = if (lookupUrl != null) {
-                Log.i(TAG, "Resolved Discord artwork via public lookup for ${player.displayName}")
-                ResolvedArtwork(lookupUrl, Playback.ArtworkSource.REMOTE_LOOKUP)
-            } else if (jpegBytes != null) {
+            var resolvedUrl = lookupResult?.artworkUrl
+            var resolvedSource = if (!resolvedUrl.isNullOrBlank()) Playback.ArtworkSource.REMOTE_LOOKUP else null
+
+            if (needsArtwork && resolvedUrl.isNullOrBlank() && player == MediaPlayerSource.YOUTUBE_MUSIC) {
+                val itunes = lookupItunesTrack(title, artist, album, durationMs)
+                if (!itunes?.artworkUrl.isNullOrBlank()) {
+                    resolvedUrl = itunes!!.artworkUrl
+                    resolvedSource = Playback.ArtworkSource.REMOTE_LOOKUP
+                }
+            }
+
+            if (needsArtwork && resolvedUrl.isNullOrBlank() && jpegBytes != null) {
                 val uploadedUrl = uploadBitmapFallback(jpegBytes)
                 if (uploadedUrl != null) {
                     Log.i(TAG, "Resolved Discord artwork via bitmap upload fallback for ${player.displayName}")
-                    ResolvedArtwork(uploadedUrl, Playback.ArtworkSource.UPLOADED_ARTWORK)
-                } else {
-                    null
+                    resolvedUrl = uploadedUrl
+                    resolvedSource = Playback.ArtworkSource.UPLOADED_ARTWORK
                 }
+            }
+
+            val result = if (resolvedUrl != null ||
+                lookupResult?.detailsUrl != null ||
+                lookupResult?.stateUrl != null ||
+                lookupResult?.largeUrl != null
+            ) {
+                Log.i(
+                    TAG,
+                    "Resolved metadata for ${player.displayName}: artwork=${resolvedUrl != null} " +
+                        "detailsUrl=${lookupResult?.detailsUrl != null} stateUrl=${lookupResult?.stateUrl != null} " +
+                        "largeUrl=${lookupResult?.largeUrl != null}"
+                )
+                ResolvedArtwork(
+                    url = resolvedUrl,
+                    source = resolvedSource,
+                    detailsUrl = lookupResult?.detailsUrl,
+                    stateUrl = lookupResult?.stateUrl,
+                    largeUrl = lookupResult?.largeUrl
+                )
             } else {
                 null
             }
@@ -98,13 +156,223 @@ internal class DiscordArtworkResolver {
         executor.shutdownNow()
     }
 
-    private fun lookupYouTubeThumbnail(title: String, channel: String, durationMs: Long?): String? {
+    private fun lookupYouTubeMusicTrack(
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long?
+    ): TrackLookupResult? {
+        val queryText = listOf(title.trim(), artist.trim()).filter(String::isNotBlank).joinToString(" ")
+        if (queryText.isBlank()) return null
+
+        val payload = JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB_REMIX")
+                    put("clientVersion", "1.20261201.01.00")
+                    put("hl", "en")
+                    put("gl", "US")
+                })
+            })
+            put("query", queryText)
+            put("params", YOUTUBE_MUSIC_SONGS_PARAMS)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val responseJson = httpPostJson(YOUTUBE_MUSIC_INNERTUBE_SEARCH_URL, payload) ?: return null
+        return parseYouTubeMusicSearchJson(responseJson, title, artist, album, durationMs)
+    }
+
+    private fun parseYouTubeMusicSearchJson(
+        jsonText: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long?
+    ): TrackLookupResult? {
+        val expectedTitle = normalizeText(title)
+        val expectedBaseTitle = normalizeText(stripParenthetical(title))
+        val expectedArtist = normalizeText(artist)
+        val expectedAlbum = normalizeText(album)
+        val expectedDurationSec = durationMs?.takeIf { it > 0L }?.let { (it / 1000L).toInt() }
+
+        var bestResult: TrackLookupResult? = null
+        var bestScore = 0
+
+        runCatching {
+            val root = JSONObject(jsonText)
+            val sectionContents = root
+                .optJSONObject("contents")
+                ?.optJSONObject("tabbedSearchResultsRenderer")
+                ?.optJSONArray("tabs")
+                ?.optJSONObject(0)
+                ?.optJSONObject("tabRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents")
+                ?: return null
+
+            var inspected = 0
+            for (s in 0 until sectionContents.length()) {
+                val shelfItems = sectionContents.optJSONObject(s)
+                    ?.optJSONObject("musicShelfRenderer")
+                    ?.optJSONArray("contents") ?: continue
+                for (i in 0 until shelfItems.length()) {
+                    val renderer = shelfItems.optJSONObject(i)
+                        ?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                    inspected++
+                    if (inspected > 12) break
+
+                    val flexColumns = renderer.optJSONArray("flexColumns") ?: continue
+                    val col0Runs = flexColumns.optJSONObject(0)
+                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                        ?.optJSONObject("text")
+                        ?.optJSONArray("runs") ?: continue
+
+                    var videoId: String? = null
+                    val titleBuilder = StringBuilder()
+                    for (r in 0 until col0Runs.length()) {
+                        val run = col0Runs.optJSONObject(r) ?: continue
+                        titleBuilder.append(run.optString("text"))
+                        if (videoId == null) {
+                            val candId = run.optJSONObject("navigationEndpoint")
+                                ?.optJSONObject("watchEndpoint")
+                                ?.optString("videoId")
+                                ?.trim()
+                                .orEmpty()
+                            if (YOUTUBE_VIDEO_ID.matches(candId)) {
+                                videoId = candId
+                            }
+                        }
+                    }
+                    val matchedVideoId = videoId ?: continue
+                    val candidateTitle = normalizeText(titleBuilder.toString())
+                    val candidateBaseTitle = normalizeText(stripParenthetical(titleBuilder.toString()))
+
+                    val col1Text = flexColumns.optJSONObject(1)
+                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                        ?.optJSONObject("text")
+                    val col1Runs = col1Text?.optJSONArray("runs")
+
+                    var artistText = ""
+                    var artistBrowseId: String? = null
+                    var albumText = ""
+                    var albumBrowseId: String? = null
+                    var candidateDurationSec: Int? = null
+                    val rawSubtitle = StringBuilder()
+
+                    if (col1Runs != null) {
+                        for (r in 0 until col1Runs.length()) {
+                            val run = col1Runs.optJSONObject(r) ?: continue
+                            val text = run.optString("text")
+                            rawSubtitle.append(text)
+                            val trimmed = text.trim()
+                            val browse = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                            val browseId = browse?.optString("browseId")?.trim().orEmpty()
+                            val pageType = browse
+                                ?.optJSONObject("browseEndpointContextSupportedConfigs")
+                                ?.optJSONObject("browseEndpointContextMusicConfig")
+                                ?.optString("pageType")
+                                .orEmpty()
+
+                            when {
+                                artistBrowseId == null && (pageType == "MUSIC_PAGE_TYPE_ARTIST" || browseId.startsWith("UC")) -> {
+                                    artistBrowseId = browseId.takeIf { it.startsWith("UC") }
+                                    artistText = trimmed
+                                }
+                                albumBrowseId == null && (pageType == "MUSIC_PAGE_TYPE_ALBUM" || browseId.startsWith("MPRE")) -> {
+                                    albumBrowseId = browseId.takeIf { it.startsWith("MPRE") }
+                                    albumText = trimmed
+                                }
+                                candidateDurationSec == null && DURATION_PATTERN.matches(trimmed) -> {
+                                    candidateDurationSec = parseDurationSeconds(trimmed)
+                                }
+                            }
+                        }
+                    }
+
+                    if (artistText.isBlank()) {
+                        artistText = rawSubtitle.toString().substringBefore("•").trim()
+                    }
+
+                    val candidateArtist = normalizeText(artistText)
+                    val candidateAlbum = normalizeText(albumText)
+
+                    val titleScore = when {
+                        expectedTitle.isBlank() || candidateTitle.isBlank() -> 0
+                        candidateTitle == expectedTitle -> 60
+                        expectedBaseTitle.isNotBlank() && candidateBaseTitle == expectedBaseTitle -> 50
+                        candidateTitle.contains(expectedTitle) || expectedTitle.contains(candidateTitle) -> 35
+                        tokenOverlapRatio(expectedTitle, candidateTitle) >= 0.6 -> 30
+                        else -> 0
+                    }
+                    if (titleScore < 30) continue
+
+                    val artistMatched = expectedArtist.isBlank() || (candidateArtist.isNotBlank() &&
+                        (candidateArtist == expectedArtist ||
+                            candidateArtist.contains(expectedArtist) ||
+                            expectedArtist.contains(candidateArtist) ||
+                            tokenOverlapRatio(expectedArtist, candidateArtist) >= 0.5))
+                    if (!artistMatched) continue
+
+                    var score = titleScore + if (expectedArtist.isNotBlank()) 40 else 0
+                    if (expectedAlbum.isNotBlank() && candidateAlbum.isNotBlank() &&
+                        (candidateAlbum == expectedAlbum ||
+                            candidateAlbum.contains(expectedAlbum) ||
+                            expectedAlbum.contains(candidateAlbum))
+                    ) {
+                        score += 25
+                    }
+                    if (expectedDurationSec != null && candidateDurationSec != null &&
+                        abs(expectedDurationSec - candidateDurationSec) <= 5
+                    ) {
+                        score += 20
+                    }
+
+                    val threshold = if (expectedArtist.isNotBlank()) 65 else 50
+                    if (score >= threshold && score > bestScore) {
+                        val detailsUrl = "https://music.youtube.com/watch?v=$matchedVideoId"
+                            .takeIf(::isValidDiscordLinkUrl)
+                        val stateUrl = artistBrowseId?.let { "https://music.youtube.com/channel/$it" }
+                            ?.takeIf(::isValidDiscordLinkUrl)
+                        val largeUrl = albumBrowseId?.let { "https://music.youtube.com/browse/$it" }
+                            ?.takeIf(::isValidDiscordLinkUrl)
+                            ?: detailsUrl
+                        val thumbUrl = extractBestThumbnailUrl(
+                            renderer.optJSONObject("thumbnail")
+                                ?.optJSONObject("musicThumbnailRenderer")
+                                ?.optJSONObject("thumbnail")
+                                ?.optJSONArray("thumbnails")
+                        )
+
+                        bestScore = score
+                        bestResult = TrackLookupResult(
+                            artworkUrl = thumbUrl,
+                            detailsUrl = detailsUrl,
+                            stateUrl = stateUrl,
+                            largeUrl = largeUrl
+                        )
+                    }
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "Failed to parse YouTube Music search results", it)
+        }
+
+        return bestResult
+    }
+
+    private fun lookupYouTubeVideo(
+        title: String,
+        channel: String,
+        durationMs: Long?,
+        forMusic: Boolean
+    ): TrackLookupResult? {
         val queryText = listOf(title.trim(), channel.trim()).filter(String::isNotBlank).joinToString(" ")
         if (queryText.isBlank()) return null
 
         val innerTubeJson = fetchYouTubeInnerTubeSearch(queryText)
         if (innerTubeJson != null) {
-            parseYouTubeSearchJson(innerTubeJson, title, channel, durationMs)?.let { return it }
+            parseYouTubeSearchJson(innerTubeJson, title, channel, durationMs, forMusic)?.let { return it }
         }
 
         // Secondary fallback: desktop YouTube search HTML.
@@ -117,73 +385,37 @@ internal class DiscordArtworkResolver {
             )
         ) ?: return null
         val jsonText = extractYtInitialData(html) ?: return null
-        return parseYouTubeSearchJson(jsonText, title, channel, durationMs)
+        return parseYouTubeSearchJson(jsonText, title, channel, durationMs, forMusic)
     }
 
     private fun fetchYouTubeInnerTubeSearch(queryText: String): String? {
-        var connection: HttpURLConnection? = null
-        return runCatching {
-            val payload = JSONObject().apply {
-                put("context", JSONObject().apply {
-                    put("client", JSONObject().apply {
-                        put("clientName", "WEB")
-                        put("clientVersion", "2.20261201.00.00")
-                        put("hl", "en")
-                        put("gl", "US")
-                    })
+        val payload = JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20261201.00.00")
+                    put("hl", "en")
+                    put("gl", "US")
                 })
-                put("query", queryText)
-            }.toString().toByteArray(Charsets.UTF_8)
+            })
+            put("query", queryText)
+        }.toString().toByteArray(Charsets.UTF_8)
 
-            connection = (URL(YOUTUBE_INNERTUBE_SEARCH_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = LOOKUP_TIMEOUT_MS
-                readTimeout = LOOKUP_TIMEOUT_MS
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
-            }
-            connection!!.outputStream.use { out ->
-                out.write(payload)
-                out.flush()
-            }
-            val code = connection!!.responseCode
-            if (code !in 200..299) {
-                Log.w(TAG, "YouTube InnerTube search returned HTTP $code")
-                return null
-            }
-            connection!!.inputStream.bufferedReader().use { reader ->
-                val sb = StringBuilder()
-                val buf = CharArray(8192)
-                var total = 0
-                while (true) {
-                    val count = reader.read(buf)
-                    if (count < 0) break
-                    total += count
-                    if (total > MAX_RESPONSE_CHARS) break
-                    sb.append(buf, 0, count)
-                }
-                sb.toString()
-            }
-        }.onFailure {
-            Log.w(TAG, "YouTube InnerTube search request failed", it)
-        }.also {
-            connection?.disconnect()
-        }.getOrNull()
+        return httpPostJson(YOUTUBE_INNERTUBE_SEARCH_URL, payload)
     }
 
     private fun parseYouTubeSearchJson(
         jsonText: String,
         title: String,
         channel: String,
-        durationMs: Long?
-    ): String? {
+        durationMs: Long?,
+        forMusic: Boolean
+    ): TrackLookupResult? {
         val expectedTitle = normalizeText(title)
         val expectedChannel = normalizeText(channel)
         val expectedDurationSec = durationMs?.takeIf { it > 0L }?.let { (it / 1000L).toInt() }
 
-        var bestVideoId: String? = null
+        var bestResult: TrackLookupResult? = null
         var bestScore = 0
 
         runCatching {
@@ -241,26 +473,59 @@ internal class DiscordArtworkResolver {
                     val confident = (channelMatched && (titleMatched >= 30 || durationMatched)) ||
                         (titleMatched >= 60 && (expectedChannel.isBlank() || durationMatched))
                     if (confident && score > bestScore) {
+                        val browseEndpoint = renderer.optJSONObject("ownerText")
+                            ?.optJSONArray("runs")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("browseEndpoint")
+                            ?: renderer.optJSONObject("longBylineText")
+                                ?.optJSONArray("runs")
+                                ?.optJSONObject(0)
+                                ?.optJSONObject("navigationEndpoint")
+                                ?.optJSONObject("browseEndpoint")
+                        val browseId = browseEndpoint?.optString("browseId")?.trim().orEmpty()
+                        val canonicalBaseUrl = browseEndpoint?.optString("canonicalBaseUrl")?.trim().orEmpty()
+
+                        val channelUrl = if (forMusic) {
+                            if (browseId.startsWith("UC")) "https://music.youtube.com/channel/$browseId" else null
+                        } else {
+                            when {
+                                CANONICAL_CHANNEL_PATH.matches(canonicalBaseUrl) ->
+                                    "https://www.youtube.com$canonicalBaseUrl"
+                                browseId.startsWith("UC") ->
+                                    "https://www.youtube.com/channel/$browseId"
+                                else -> null
+                            }
+                        }?.takeIf(::isValidDiscordLinkUrl)
+
+                        val watchHost = if (forMusic) "music.youtube.com" else "www.youtube.com"
+                        val watchUrl = "https://$watchHost/watch?v=$videoId".takeIf(::isValidDiscordLinkUrl)
+                        val thumbUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                            .takeIf(::isValidHttpsImageUrl)
+
                         bestScore = score
-                        bestVideoId = videoId
+                        bestResult = TrackLookupResult(
+                            artworkUrl = thumbUrl,
+                            detailsUrl = watchUrl,
+                            stateUrl = channelUrl,
+                            largeUrl = watchUrl
+                        )
                     }
                 }
             }
         }.onFailure {
-            Log.w(TAG, "Failed to parse YouTube search results for thumbnail lookup", it)
+            Log.w(TAG, "Failed to parse YouTube search results for lookup", it)
         }
 
-        val matchedId = bestVideoId ?: return null
-        val url = "https://i.ytimg.com/vi/$matchedId/hqdefault.jpg"
-        return url.takeIf(::isValidHttpsImageUrl)
+        return bestResult
     }
 
-    private fun lookupItunesArtwork(
+    private fun lookupItunesTrack(
         title: String,
         artist: String,
         album: String,
         durationMs: Long?
-    ): String? {
+    ): TrackLookupResult? {
         val queryText = listOf(title.trim(), artist.trim()).filter(String::isNotBlank).joinToString(" ")
         if (queryText.isBlank()) return null
 
@@ -275,7 +540,7 @@ internal class DiscordArtworkResolver {
         val expectedArtist = normalizeText(artist)
         val expectedAlbum = normalizeText(album)
 
-        var bestUrl: String? = null
+        var bestResult: TrackLookupResult? = null
         var bestScore = 0
 
         runCatching {
@@ -320,8 +585,20 @@ internal class DiscordArtworkResolver {
                 }
 
                 if (score > bestScore) {
+                    val artworkUrl = rawArt.replace("100x100bb", "600x600bb")
+                        .takeIf(::isValidHttpsImageUrl)
+                    val trackUrl = item.optString("trackViewUrl").trim().takeIf(::isValidDiscordLinkUrl)
+                    val artistUrl = item.optString("artistViewUrl").trim().takeIf(::isValidDiscordLinkUrl)
+                    val albumUrl = item.optString("collectionViewUrl").trim().takeIf(::isValidDiscordLinkUrl)
+                        ?: trackUrl
+
                     bestScore = score
-                    bestUrl = rawArt.replace("100x100bb", "600x600bb")
+                    bestResult = TrackLookupResult(
+                        artworkUrl = artworkUrl,
+                        detailsUrl = trackUrl,
+                        stateUrl = artistUrl,
+                        largeUrl = albumUrl
+                    )
                 }
             }
         }.onFailure {
@@ -329,7 +606,24 @@ internal class DiscordArtworkResolver {
         }
 
         val threshold = if (expectedArtist.isNotBlank()) 75 else 60
-        return if (bestScore >= threshold) bestUrl?.takeIf(::isValidHttpsImageUrl) else null
+        return if (bestScore >= threshold) bestResult else null
+    }
+
+    private fun extractBestThumbnailUrl(thumbnails: JSONArray?): String? {
+        if (thumbnails == null || thumbnails.length() == 0) return null
+        var bestUrl: String? = null
+        var bestWidth = -1
+        for (i in 0 until thumbnails.length()) {
+            val thumb = thumbnails.optJSONObject(i) ?: continue
+            val url = thumb.optString("url").trim()
+            if (!isValidHttpsImageUrl(url)) continue
+            val width = thumb.optInt("width", 0)
+            if (width >= bestWidth) {
+                bestWidth = width
+                bestUrl = url
+            }
+        }
+        return bestUrl
     }
 
     private fun uploadBitmapFallback(jpegBytes: ByteArray): String? {
@@ -404,6 +698,47 @@ internal class DiscordArtworkResolver {
             if (scaled !== bitmap) scaled.recycle()
         }
     }.getOrNull()
+
+    private fun httpPostJson(urlText: String, payload: ByteArray): String? {
+        var connection: HttpURLConnection? = null
+        return runCatching {
+            connection = (URL(urlText).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = LOOKUP_TIMEOUT_MS
+                readTimeout = LOOKUP_TIMEOUT_MS
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                setRequestProperty("User-Agent", DESKTOP_USER_AGENT)
+            }
+            connection!!.outputStream.use { out ->
+                out.write(payload)
+                out.flush()
+            }
+            val code = connection!!.responseCode
+            if (code !in 200..299) {
+                Log.w(TAG, "InnerTube search returned HTTP $code for $urlText")
+                return null
+            }
+            connection!!.inputStream.bufferedReader().use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(8192)
+                var total = 0
+                while (true) {
+                    val count = reader.read(buf)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_RESPONSE_CHARS) break
+                    sb.append(buf, 0, count)
+                }
+                sb.toString()
+            }
+        }.onFailure {
+            Log.w(TAG, "InnerTube search request failed for $urlText", it)
+        }.also {
+            connection?.disconnect()
+        }.getOrNull()
+    }
 
     private fun httpGet(urlText: String, extraHeaders: Map<String, String>): String? {
         var connection: HttpURLConnection? = null
@@ -496,24 +831,38 @@ internal class DiscordArtworkResolver {
         }.getOrDefault(false)
     }
 
+    private fun isValidDiscordLinkUrl(value: String): Boolean {
+        if (value.length !in 2..256 || value.any { it.isWhitespace() || Character.isISOControl(it) }) return false
+        return runCatching {
+            val uri = Uri.parse(value)
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                !uri.authority.orEmpty().contains('@')
+        }.getOrDefault(false)
+    }
+
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     companion object {
         private const val YOUTUBE_INNERTUBE_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search"
+        private const val YOUTUBE_MUSIC_INNERTUBE_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search"
+        private const val YOUTUBE_MUSIC_SONGS_PARAMS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
         private const val CATBOX_UPLOAD_URL = "https://catbox.moe/user/api.php"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        private const val APP_USER_AGENT = "Media-Presence/1.0"
+        private const val APP_USER_AGENT = "Media-Presence/2.1"
         private const val LOOKUP_TIMEOUT_MS = 6_000
         private const val UPLOAD_TIMEOUT_MS = 10_000
         private const val MAX_UPLOAD_DIMENSION = 512
         private const val MAX_UPLOAD_BYTES = 1_500_000
         private const val MAX_RESPONSE_CHARS = 3_000_000
         private val YOUTUBE_VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+        private val DURATION_PATTERN = Regex("^\\d+:\\d{2}(:\\d{2})?$")
+        private val CANONICAL_CHANNEL_PATH = Regex("^/(?:@|(?:channel|user|c)/)[^/]+/?$")
         private const val TAG = "YTMusicPresence"
     }
 }

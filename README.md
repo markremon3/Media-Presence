@@ -15,7 +15,7 @@ The original application source is licensed under the [MIT License](LICENSE). Th
 - **Smart Detection (Auto):** Monitors active Android media sessions across **YouTube Music** (`com.google.android.apps.youtube.music`), **YouTube** (`com.google.android.youtube`), and **Lark Player** (`com.dywx.larkplayer`), automatically following whichever player is actively playing.
 - **Manual player override:** Tap the top-right **`⋮`** menu anytime to switch between **Smart Detection (Auto)** or pin detection to **YouTube Music only**, **YouTube only**, or **Lark Player only**.
 - Displays track/video title, artist/channel, album, playback state, active player mode, and locally cached artwork in the app.
-- Publishes a Discord **Listening to `<Player>`** activity with the title, `By Artist`, album text, playback timestamps, and a play badge overlay (`markremon3 on github`).
+- Publishes a Discord **Watching YouTube** activity for YouTube and **Listening to `<Player>`** for YouTube Music / Lark Player, with title, `By Artist`, album/title hover text, clickable song/video/artist/cover links, playback timestamps, and the `play_icon` badge overlay (`markremon3 on github`).
 - Resolves HTTPS cover art for Discord automatically:
   - **YouTube Music:** uses supplied HTTPS metadata or matched MediaSession queue artwork.
   - **YouTube:** looks up official YouTube thumbnails via YouTube search (matched by channel, title, and duration).
@@ -78,7 +78,7 @@ The app does not request Accessibility access, root access, Discord credentials,
 
 The app switches between public Discord Application IDs matching the active player (**YouTube Music**, **YouTube**, or **Lark Player**) and communicates with the signed-in Discord Android client through the supplied Social SDK's Android presence transport. End users do not enter Discord credentials or tokens, perform OAuth login in this app, or create a Discord Developer application.
 
-The activity is formatted as **Listening to `<Player>`**, with the track/video title, artist/channel prefixed by **By**, album text where available, an HTTPS cover image URL, a play badge overlay, and timestamps while playback is active. The app does not publish a bot presence.
+The activity is formatted as **Watching YouTube** for YouTube and **Listening to `<Player>`** for YouTube Music and Lark Player, with the track/video title, artist/channel prefixed by **By**, clickable links for the title, artist/channel, and cover artwork, album text (falling back to title when blank), an HTTPS cover image URL, the `play_icon` badge overlay, and timestamps while playback is active. The app does not publish a bot presence.
 
 ### Playback behavior
 

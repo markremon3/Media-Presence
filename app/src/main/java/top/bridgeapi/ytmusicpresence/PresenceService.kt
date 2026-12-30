@@ -409,17 +409,19 @@ class PresenceService : Service() {
         } else 0L to 0L
 
         val trackId = "${targetPlayer.prefValue}|${snapshot.sessionToken.hashCode()}|${snapshot.trackKey}|${snapshot.title}|${snapshot.artist}"
-        val baseSignature = "$trackId|${snapshot.album}|${snapshot.discordArtworkUrl}|${snapshot.state.name}"
+        val baseSignature = "$trackId|${snapshot.album}|${snapshot.discordArtworkUrl}|${snapshot.detailsUrl}|${snapshot.stateUrl}|${snapshot.largeUrl}|${snapshot.state.name}"
         val timestampsChanged = (start == 0L) != (lastPublishedStartMs == 0L) ||
             (end == 0L) != (lastPublishedEndMs == 0L) ||
             kotlin.math.abs(start - lastPublishedStartMs) > TIMESTAMP_DRIFT_TOLERANCE_MS ||
             kotlin.math.abs(end - lastPublishedEndMs) > TIMESTAMP_DRIFT_TOLERANCE_MS
         val isDuplicate = baseSignature == lastPublishedSignature && !timestampsChanged
 
-        if (snapshot.discordArtworkUrl.isBlank()) {
-            val lookupKey = "$trackId|${snapshot.artworkBitmap != null}"
-            val waitingForFirstCover = lastPublishedTrackId != trackId &&
-                (targetPlayer == MediaPlayerSource.YOUTUBE || targetPlayer == MediaPlayerSource.LARK_PLAYER)
+        val needsArtwork = snapshot.discordArtworkUrl.isBlank()
+        val needsLinks = snapshot.detailsUrl.isBlank() || snapshot.stateUrl.isBlank()
+
+        if (needsArtwork || needsLinks) {
+            val lookupKey = "$trackId|$needsArtwork|$needsLinks|${snapshot.artworkBitmap != null}"
+            val waitingForFirstMetadata = lastPublishedTrackId != trackId
             if (lookupKey != discordArtworkAttemptKey) {
                 discordArtworkAttemptKey = lookupKey
                 val resolveId = ++discordArtworkRequest
@@ -429,25 +431,49 @@ class PresenceService : Service() {
                     artist = snapshot.artist,
                     album = snapshot.album,
                     durationMs = snapshot.durationMs,
-                    bitmap = snapshot.artworkBitmap
+                    bitmap = if (needsArtwork) snapshot.artworkBitmap else null,
+                    needsArtwork = needsArtwork,
+                    needsLinks = needsLinks
                 ) { resolved ->
                     main.post {
                         if (resolveId != discordArtworkRequest || stopped.get()) return@post
                         val current = activeSnapshot ?: return@post
                         if (current.player != targetPlayer || current.trackKey != snapshot.trackKey) return@post
-                        if (resolved != null && current.discordArtworkUrl.isBlank()) {
+
+                        val nextArtworkUrl = if (current.discordArtworkUrl.isBlank() && !resolved?.url.isNullOrBlank()) {
+                            resolved!!.url!!
+                        } else {
+                            current.discordArtworkUrl
+                        }
+                        val nextArtworkSource = if (current.discordArtworkUrl.isBlank() && resolved?.source != null && !resolved.url.isNullOrBlank()) {
+                            resolved.source
+                        } else {
+                            current.artworkSource
+                        }
+                        val nextDetailsUrl = current.detailsUrl.ifBlank { resolved?.detailsUrl.orEmpty() }
+                        val nextStateUrl = current.stateUrl.ifBlank { resolved?.stateUrl.orEmpty() }
+                        val nextLargeUrl = current.largeUrl.ifBlank { resolved?.largeUrl.orEmpty() }
+                        val changed = nextArtworkUrl != current.discordArtworkUrl ||
+                            nextDetailsUrl != current.detailsUrl ||
+                            nextStateUrl != current.stateUrl ||
+                            nextLargeUrl != current.largeUrl
+
+                        if (changed) {
                             cancelDeferredPublish()
                             val updated = current.copy(
-                                discordArtworkUrl = resolved.url,
-                                artworkSource = resolved.source
+                                discordArtworkUrl = nextArtworkUrl,
+                                artworkSource = nextArtworkSource,
+                                detailsUrl = nextDetailsUrl,
+                                stateUrl = nextStateUrl,
+                                largeUrl = nextLargeUrl
                             )
                             activeSnapshot = updated
                             if (updated.state == Playback.State.PLAYING) {
                                 publishLiveSnapshot(targetPlayer, updated)
                             }
                             saveState(artworkPresenceStatus(updated), updated, sharing = true)
-                        } else if (resolved == null && current.artworkBitmap != null && deferredPublishTrackId == trackId) {
-                            // Lookup and bitmap fallback both finished without a URL; publish immediately.
+                        } else if (deferredPublishTrackId == trackId) {
+                            // Lookup finished without adding new fields; publish immediately instead of waiting.
                             cancelDeferredPublish()
                             if (current.state == Playback.State.PLAYING) {
                                 publishLiveSnapshot(targetPlayer, current)
@@ -457,9 +483,9 @@ class PresenceService : Service() {
                 }
             }
 
-            if (waitingForFirstCover) {
-                // Hold the initial cover-less update briefly so Discord's 5-15s presence rate limit
-                // isn't burned before our ~0.7s cover lookup completes.
+            if (waitingForFirstMetadata) {
+                // Hold the initial update briefly so Discord's presence rate limit isn't burned
+                // before our cover art & clickable link lookup completes.
                 scheduleDeferredPublish(targetPlayer, trackId)
             } else if (!isDuplicate) {
                 cancelDeferredPublish()
@@ -544,7 +570,7 @@ class PresenceService : Service() {
             st to if (liveDur > 0L) st + liveDur else 0L
         } else 0L to 0L
         val trackId = "${targetPlayer.prefValue}|${snapshot.sessionToken.hashCode()}|${snapshot.trackKey}|${snapshot.title}|${snapshot.artist}"
-        val baseSignature = "$trackId|${snapshot.album}|${snapshot.discordArtworkUrl}|${snapshot.state.name}"
+        val baseSignature = "$trackId|${snapshot.album}|${snapshot.discordArtworkUrl}|${snapshot.detailsUrl}|${snapshot.stateUrl}|${snapshot.largeUrl}|${snapshot.state.name}"
         publishToDiscord(targetPlayer, snapshot, livePos, liveStart, liveEnd, trackId, baseSignature)
     }
 
@@ -563,15 +589,26 @@ class PresenceService : Service() {
         lastPublishedEndMs = end
         if (sdkReady) {
             Log.i(TAG, "Discord artwork selection: source=${snapshot.artworkSource} urlPresent=${snapshot.discordArtworkUrl.isNotBlank()}")
-            Log.i(TAG, "Publishing complete Discord Listening activity: player=${targetPlayer.displayName} state=${snapshot.state} positionMs=${position ?: -1} startMs=$start endMs=$end")
+            Log.i(
+                TAG,
+                "Publishing Discord activity: player=${targetPlayer.displayName} type=${targetPlayer.activityType} " +
+                    "state=${snapshot.state} detailsUrl=${snapshot.detailsUrl.isNotBlank()} " +
+                    "stateUrl=${snapshot.stateUrl.isNotBlank()} largeUrl=${snapshot.largeUrl.isNotBlank()} " +
+                    "positionMs=${position ?: -1} startMs=$start endMs=$end"
+            )
             runCatching {
                 bridge.nativePublish(
                     targetPlayer.displayName,
+                    targetPlayer.activityType,
+                    targetPlayer.useDetailsStatusDisplay,
                     targetPlayer.playBadgeAssetId,
                     snapshot.title,
                     snapshot.artist,
                     snapshot.album,
                     snapshot.discordArtworkUrl,
+                    snapshot.detailsUrl,
+                    snapshot.stateUrl,
+                    snapshot.largeUrl,
                     start,
                     end
                 )

@@ -7,7 +7,9 @@ enum class MediaPlayerSource(
     val shortLabel: String,
     val packageName: String,
     val discordApplicationId: Long,
-    val playBadgeAssetId: String
+    val playBadgeAssetId: String,
+    val activityType: Int,
+    val useDetailsStatusDisplay: Boolean
 ) {
     YOUTUBE_MUSIC(
         prefValue = "youtube_music",
@@ -15,7 +17,9 @@ enum class MediaPlayerSource(
         shortLabel = "YT Music",
         packageName = "com.google.android.apps.youtube.music",
         discordApplicationId = 1572968343231533076L,
-        playBadgeAssetId = "1587101526332018811"
+        playBadgeAssetId = "1587101526332018811",
+        activityType = 2,
+        useDetailsStatusDisplay = true
     ),
     YOUTUBE(
         prefValue = "youtube",
@@ -23,7 +27,9 @@ enum class MediaPlayerSource(
         shortLabel = "YouTube",
         packageName = "com.google.android.youtube",
         discordApplicationId = 1587106490064445644L,
-        playBadgeAssetId = "1587106657190682776"
+        playBadgeAssetId = "1587106657190682776",
+        activityType = 3,
+        useDetailsStatusDisplay = false
     ),
     LARK_PLAYER(
         prefValue = "lark_player",
@@ -31,7 +37,9 @@ enum class MediaPlayerSource(
         shortLabel = "Lark Player",
         packageName = "com.dywx.larkplayer",
         discordApplicationId = 1587106743593345066L,
-        playBadgeAssetId = "1587107008178552943"
+        playBadgeAssetId = "1587107008178552943",
+        activityType = 2,
+        useDetailsStatusDisplay = true
     );
 
     companion object {

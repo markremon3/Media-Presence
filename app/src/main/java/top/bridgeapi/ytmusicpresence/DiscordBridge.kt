@@ -6,11 +6,16 @@ internal class DiscordBridge {
     external fun nativePump()
     external fun nativePublish(
         appName: String,
+        activityType: Int,
+        useDetailsStatusDisplay: Boolean,
         smallImageAssetId: String,
         title: String,
         artist: String,
         album: String,
         artworkUrl: String,
+        detailsUrl: String,
+        stateUrl: String,
+        largeUrl: String,
         startMs: Long,
         endMs: Long
     )

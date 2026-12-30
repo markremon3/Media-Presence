@@ -27,7 +27,10 @@ data class Playback(
     val positionMs: Long?,
     val durationMs: Long?,
     val speed: Float,
-    val positionUpdatedAtElapsedMs: Long
+    val positionUpdatedAtElapsedMs: Long,
+    val detailsUrl: String = "",
+    val stateUrl: String = "",
+    val largeUrl: String = ""
 ) {
     enum class State { PLAYING, PAUSED, BUFFERING, STOPPED, NONE }
     enum class ArtworkSource {
@@ -71,12 +74,16 @@ data class Playback(
             trackArtworkAvailable = trackArtworkAvailable || previous.trackArtworkAvailable,
             cachedArtworkPath = if (artworkChanged) cachedArtworkPath else cachedArtworkPath ?: previous.cachedArtworkPath,
             artworkBitmap = if (artworkChanged) artworkBitmap else artworkBitmap ?: previous.artworkBitmap,
-            durationMs = durationMs?.takeIf { it > 0L } ?: previous.durationMs
+            durationMs = durationMs?.takeIf { it > 0L } ?: previous.durationMs,
+            detailsUrl = detailsUrl.ifBlank { previous.detailsUrl },
+            stateUrl = stateUrl.ifBlank { previous.stateUrl },
+            largeUrl = largeUrl.ifBlank { previous.largeUrl }
         )
     }
 
     fun activitySignature(): String = listOf(
         player.prefValue, sessionToken.hashCode(), trackKey, title, artist, album, discordArtworkUrl,
+        detailsUrl, stateUrl, largeUrl,
         state.name, positionMs ?: -1L, positionUpdatedAtElapsedMs, durationMs ?: -1L, speed
     ).joinToString("|")
 
@@ -142,11 +149,6 @@ data class Playback(
             val unverifiedMediaIdPresent =
                 (mediaId.isNotBlank() && extractYouTubeVideoId(mediaId) == null) ||
                     (descriptionMediaId.isNotBlank() && extractYouTubeVideoId(descriptionMediaId) == null)
-            val videoId = videoMatch?.second.orEmpty()
-            val derivedThumbnail = suppliedDiscordImageUri.isBlank() && videoId.isNotBlank()
-            val derivedThumbnailUrl = videoId.takeIf(String::isNotBlank)
-                ?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
-                .orEmpty()
             val queueArtwork = findQueueArtworkUrl(
                 queue = queue,
                 playback = playback,
@@ -155,6 +157,21 @@ data class Playback(
                 currentAlbum = album,
                 currentMediaId = mediaId
             )
+            val videoId = videoMatch?.second.orEmpty()
+                .ifBlank { extractVideoIdFromThumbnailUrl(suppliedDiscordImageUri).orEmpty() }
+                .ifBlank { extractVideoIdFromThumbnailUrl(queueArtwork?.url.orEmpty()).orEmpty() }
+            val watchUrl = if (videoId.isNotBlank() &&
+                (player == MediaPlayerSource.YOUTUBE_MUSIC || player == MediaPlayerSource.YOUTUBE)
+            ) {
+                val host = if (player == MediaPlayerSource.YOUTUBE_MUSIC) "music.youtube.com" else "www.youtube.com"
+                "https://$host/watch?v=$videoId"
+            } else {
+                ""
+            }
+            val derivedThumbnail = suppliedDiscordImageUri.isBlank() && videoId.isNotBlank()
+            val derivedThumbnailUrl = videoId.takeIf(String::isNotBlank)
+                ?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+                .orEmpty()
             val queueArtworkSelected = suppliedDiscordImageUri.isBlank() &&
                 derivedThumbnailUrl.isBlank() && queueArtwork != null
             val discordImageUri = suppliedDiscordImageUri
@@ -203,7 +220,10 @@ data class Playback(
                 positionMs = rawPosition,
                 durationMs = duration,
                 speed = playback?.playbackSpeed ?: 1f,
-                positionUpdatedAtElapsedMs = playback?.lastPositionUpdateTime ?: 0L
+                positionUpdatedAtElapsedMs = playback?.lastPositionUpdateTime ?: 0L,
+                detailsUrl = watchUrl,
+                stateUrl = "",
+                largeUrl = watchUrl
             )
         }
 
@@ -482,6 +502,17 @@ data class Playback(
                 }
             }.getOrNull()
             return id?.takeIf(YOUTUBE_VIDEO_ID::matches)
+        }
+
+        private fun extractVideoIdFromThumbnailUrl(value: String): String? {
+            if (value.isBlank()) return null
+            val uri = runCatching { Uri.parse(value.trim()) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true) || !uri.userInfo.isNullOrEmpty()) return null
+            val host = uri.host?.lowercase().orEmpty()
+            if (host != "i.ytimg.com" && host != "img.youtube.com") return null
+            val segments = uri.pathSegments
+            if (segments.size < 3 || (segments[0] != "vi" && segments[0] != "vi_webp")) return null
+            return segments[1].takeIf(YOUTUBE_VIDEO_ID::matches)
         }
 
         private val YOUTUBE_VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
