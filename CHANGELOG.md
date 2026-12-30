@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.1.1 - 2026-12-30
+
+- Made the `play_icon` corner badge clickable, linking to `https://github.com/markremon3/Media-Presence` via `ActivityAssets::SetSmallUrl`.
+
 ## v2.1.0 - 2026-12-30
 
 - Matched Discord Rich Presence formatting and interactivity with the Chrome extension:

@@ -15,6 +15,7 @@ constexpr char kLogTag[] = "YTMusicPresence";
 constexpr uint64_t kDefaultApplicationId = 1572968343231533076ULL;
 constexpr char kDefaultPlayBadgeAssetId[] = "1587101526332018811";
 constexpr char kPlayBadgeHoverText[] = "markremon3 on github";
+constexpr char kPlayBadgeUrl[] = "https://github.com/markremon3/Media-Presence";
 constexpr char kZeroWidthSpace[] = "\xE2\x80\x8B";
 constexpr size_t kPresenceTextLimit = 128;
 constexpr size_t kPresenceUrlLimit = 256;
@@ -246,6 +247,7 @@ Java_top_bridgeapi_ytmusicpresence_DiscordBridge_nativePublish(
     discordpp::ActivityAssets assets;
     assets.SetSmallImage(smallImageValue);
     assets.SetSmallText(kPlayBadgeHoverText);
+    assets.SetSmallUrl(kPlayBadgeUrl);
     const std::string imageValue = artworkChars ? artworkChars : "";
     if (imageValue.rfind("https://", 0) == 0 && imageValue.size() <= 300) {
         assets.SetLargeImage(imageValue);
